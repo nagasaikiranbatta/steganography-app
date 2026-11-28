@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Steganography Vault (Worker + AES-GCM)</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 780px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      background: #0f172a;
+      color: #e2e8f0;
+      line-height: 1.5;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    .tabs {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+    button {
+      background: #3b82f6;
+      color: white;
+      border: none;
+      padding: 0.6rem 1.1rem;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: #334155;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    button:hover:not(:disabled) {
+      opacity: 0.92;
+    }
+    textarea, select, input[type="password"] {
+      width: 100%;
+      box-sizing: border-box;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 0.75rem;
+      font-size: 0.95rem;
+      margin-top: 0.4rem;
+    }
+    textarea {
+      min-height: 100px;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 360px;
+      border-radius: 8px;
+      border: 1px solid #475569;
+      margin-top: 0.75rem;
+      display: block;
+    }
+    .meta {
+      font-size: 0.9rem;
+      color: #94a3b8;
+      margin-top: 0.5rem;
+    }
+    .status {
+      margin-top: 0.75rem;
+      padding: 0.65rem 0.85rem;
+      border-radius: 8px;
+      background: #0f172a;
+      border: 1px solid #475569;
+      font-size: 0.92rem;
+    }
+    .output {
+      background: #0f172a;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 0.85rem;
+      margin-top: 0.75rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1rem;
+      margin-top: 0.75rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Image Steganography Vault</h1>
+  <p class="meta">Hide pasted text or files (PDF, DOCX, CSV, XML, Excel — max 50 MB) inside a PNG with background Web Worker processing and optional AES-GCM encryption.</p>
+
+  <div class="card">
+    <div class="tabs">
+      <button id="tabEncode" onclick="switchTab('encode')">1. Hide Info / File</button>
+      <button id="tabDecode" class="secondary" onclick="switchTab('decode')">2. Upload &amp; Read Info</button>
+    </div>
+
+    <label>
+      <strong>Cover / Encoded Image:</strong><br />
+      <input type="file" id="imageInput" accept="image/png,image/bmp,image/webp,image/jpeg" style="margin-top: 0.4rem;" />
+    </label>
+
+    <canvas id="canvas" width="400" height="220"></canvas>
+    <div id="capacityInfo" class="meta">Default preview canvas loaded. Upload a larger image for big files.</div>
+
+    <!-- ENCODE SECTION -->
+    <div id="encodeSection" style="margin-top: 1.25rem;">
+      <div class="grid-2">
+        <div>
+          <label for="payloadType"><strong>Payload Type:</strong></label>
+          <select id="payloadType" onchange="togglePayloadInput()">
+            <option value="text">Pasted / Typed Text</option>
+            <option value="file">File (PDF, DOCX, CSV, XML, XLSX, XLS — max 50 MB)</option>
+          </select>
+        </div>
+        <div>
+          <label for="lsbBits"><strong>LSB Bit Depth:</strong></label>
+          <select id="lsbBits" onchange="updateCapacity()">
+            <option value="1" selected>1 bit per RGB channel (highest stealth)</option>
+            <option value="2">2 bits per RGB channel (2x capacity)</option>
+            <option value="4">4 bits per RGB channel (4x capacity)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="textInputBox" style="margin-top: 1rem;">
+        <label for="secretText"><strong>Paste or type secret text:</strong></label>
+        <textarea id="secretText" placeholder="Paste your secret text here..."></textarea>
+      </div>
+
+      <div id="fileInputBox" style="display: none; margin-top: 1rem;">
+        <label for="secretFile"><strong>Select file (max 50 MB):</strong></label><br />
+        <input
+          type="file"
+          id="secretFile"
+          accept=".pdf,.doc,.docx,.csv,.xml,.xls,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/csv,application/xml,text/xml,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          style="margin-top: 0.4rem;"
+        />
+        <div id="selectedFileMeta" class="meta">Allowed: PDF, DOCX, CSV, XML, XLS, XLSX (up to 50 MB).</div>
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <label for="encodePassword"><strong>Password (optional — enables AES-GCM encryption):</strong></label>
+        <input type="password" id="encodePassword" placeholder="Leave blank for unencrypted LSB embedding" />
+      </div>
+
+      <div style="margin-top: 1rem;">
+        <button id="encodeBtn" onclick="encodePayload()">Hide &amp; Download PNG</button>
+      </div>
+      <div id="encodeStatus" class="status">Ready.</div>
+    </div>
+
+    <!-- DECODE SECTION -->
+    <div id="decodeSection" style="display: none; margin-top: 1.25rem;">
+      <p class="meta">Upload an encoded PNG image above, enter the password if encrypted, and extract the hidden text or file.</p>
+      <div style="margin-top: 0.75rem; max-width: 380px;">
+        <label for="decodePassword"><strong>Password (if encrypted):</strong></label>
+        <input type="password" id="decodePassword" placeholder="Enter password if used during encoding" />
+      </div>
+      <div style="margin-top: 1rem;">
+        <button id="decodeBtn" onclick="decodePayload()">Read Hidden Info from Image</button>
+      </div>
+      <div id="decodeStatus" class="status">Waiting to decode.</div>
+      <div id="decodedTextBox" class="output" style="display: none;"></div>
+      <div id="decodedFileBox" class="output" style="display: none;"></div>
+    </div>
+  </div>
+
+  <script>
+    const MAX_PAYLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+    const MAGIC = [0x53, 0x54, 0x45, 0x47, 0x32]; // "STEG2"
+    const FLAG_FILE = 1 << 0;
+    const FLAG_ENCRYPTED = 1 << 1;
+    const ALLOWED_EXTS = [".pdf", ".doc", ".docx", ".csv", ".xml", ".xls", ".xlsx"];
+
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    // Inline Web Worker for heavy pixel encoding & decoding
+    const workerCode = `
+      function readBytesFromRgba(rgba, lsbDepth, totalBytesNeeded) {
+        const out = new Uint8Array(totalBytesNeeded);
+        let byteIdx = 0;
+        let bitOffset = 0;
+        let currentByte = 0;
+
+        for (let i = 0; i < rgba.length && byteIdx < totalBytesNeeded; i += 4) {
+          for (let c = 0; c < 3 && byteIdx < totalBytesNeeded; c++) {
+            const bitsToRead = Math.min(lsbDepth, 8 - bitOffset);
+            const chunk = rgba[i + c] & ((1 << bitsToRead) - 1);
+            currentByte |= chunk << bitOffset;
+            bitOffset += bitsToRead;
+
+            if (bitOffset === 8) {
+              out[byteIdx++] = currentByte;
+              currentByte = 0;
+              bitOffset = 0;
+            }
+          }
+        }
+        return byteIdx < totalBytesNeeded ? null : out;
+      }
+
+      self.onmessage = (e) => {
+        const { action } = e.data;
+
+        if (action === "encode") {
+          const { rgbaBuffer, packetBuffer, lsbDepth } = e.data;
+          const rgba = new Uint8ClampedArray(rgbaBuffer);
+          const packet = new Uint8Array(packetBuffer);
+          const mask = ~((1 << lsbDepth) - 1);
+          const stepMask = (1 << lsbDepth) - 1;
+
+          let byteIdx = 0;
+          let bitOffset = 0;
+          let lastProgress = 0;
+
+          for (let i = 0; i < rgba.length && byteIdx < packet.length; i += 4) {
+            for (let c = 0; c < 3 && byteIdx < packet.length; c++) {
+              const bitsToTake = Math.min(lsbDepth, 8 - bitOffset);
+              const chunk = (packet[byteIdx] >> bitOffset) & ((1 << bitsToTake) - 1);
+              bitOffset += bitsToTake;
+
+              if (bitOffset === 8) {
+                byteIdx++;
+                bitOffset = 0;
+              }
+
+              rgba[i + c] = (rgba[i + c] & mask) | (chunk & stepMask);
+            }
+
+            const pct = Math.floor((byteIdx / packet.length) * 100);
+            if (pct - lastProgress >= 10) {
+              lastProgress = pct;
+              self.postMessage({ type: "progress", pct });
+            }
+          }
+
+          self.postMessage(
+            { type: "encodeDone", rgbaBuffer: rgba.buffer },
+            [rgba.buffer]
+          );
+        }
+
+        if (action === "decode") {
+          const { rgbaBuffer, width, height, magic, maxPayloadBytes } = e.data;
+          const rgba = new Uint8ClampedArray(rgbaBuffer);
+
+          const probe = readBytesFromRgba(rgba, 1, 12);
+          if (!probe) {
+            self.postMessage({ type: "decodeError", message: "Could not read header from image." });
+            return;
+          }
+
+          for (let i = 0; i < magic.length; i++) {
+            if (probe[i] !== magic[i]) {
+              self.postMessage({ type: "decodeError", message: "No hidden STEG2 payload found (or image was re-compressed as JPEG)." });
+              return;
+            }
+          }
+
+          const flags = probe[5];
+          const lsbDepth = [1, 2, 4].includes(probe[6]) ? probe[6] : 1;
+          const nameLen = probe[7];
+          const payloadLen = new DataView(probe.buffer).getUint32(8, false);
+
+          if (payloadLen > maxPayloadBytes + 128) {
+            self.postMessage({ type: "decodeError", message: "Payload size exceeds allowed limit or header is corrupted." });
+            return;
+          }
+
+          const fullPacketLen = 12 + nameLen + payloadLen;
+          const maxAvailable = Math.floor((width * height * 3 * lsbDepth) / 8);
+          if (fullPacketLen > maxAvailable) {
+            self.postMessage({ type: "decodeError", message: "Image capacity is smaller than encoded packet length." });
+            return;
+          }
+
+          const fullPacket = readBytesFromRgba(rgba, lsbDepth, fullPacketLen);
+          if (!fullPacket) {
+            self.postMessage({ type: "decodeError", message: "Incomplete packet read from image." });
+            return;
+          }
+
+          self.postMessage(
+            {
+              type: "decodeDone",
+              flags,
+              nameLen,
+              payloadLen,
+              packetBuffer: fullPacket.buffer
+            },
+            [fullPacket.buffer]
+          );
+        }
+      };
+    `;
+
+    const workerUrl = URL.createObjectURL(new Blob([workerCode], { type: "application/javascript" }));
+    const stegoWorker = new Worker(workerUrl);
+
+    function initCanvas() {
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      grad.addColorStop(0, "#1d4ed8");
+      grad.addColorStop(1, "#6d28d9");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      updateCapacity();
+    }
+    initCanvas();
+
+    function switchTab(tab) {
+      const isEncode = tab === "encode";
+      document.getElementById("encodeSection").style.display = isEncode ? "block" : "none";
+      document.getElementById("decodeSection").style.display = isEncode ? "none" : "block";
+      document.getElementById("tabEncode").className = isEncode ? "" : "secondary";
+      document.getElementById("tabDecode").className = isEncode ? "secondary" : "";
+    }
+
+    function togglePayloadInput() {
+      const type = document.getElementById("payloadType").value;
+      document.getElementById("textInputBox").style.display = type === "text" ? "block" : "none";
+      document.getElementById("fileInputBox").style.display = type === "file" ? "block" : "none";
+    }
+
+    document.getElementById("imageInput").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        updateCapacity();
+      };
+      img.src = url;
+    });
+
+    document.getElementById("secretFile").addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      const metaEl = document.getElementById("selectedFileMeta");
+      if (!file) {
+        metaEl.textContent = "Allowed: PDF, DOCX, CSV, XML, XLS, XLSX (up to 50 MB).";
+        return;
+      }
+      const lower = file.name.toLowerCase();
+      const validExt = ALLOWED_EXTS.some((ext) => lower.endsWith(ext));
+      const mb = (file.size / (1024 * 1024)).toFixed(2);
+      if (!validExt) {
+        metaEl.textContent = `Unsupported extension for "${file.name}". Use PDF, DOCX, CSV, XML, XLS, or XLSX.`;
+        return;
+      }
+      if (file.size > MAX_PAYLOAD_BYTES) {
+        metaEl.textContent = `File is ${mb} MB — exceeds the 50 MB limit.`;
+        return;
+      }
+      metaEl.textContent = `Selected: ${file.name} (${mb} MB)`;
+    });
+
+    function getCapacityBytes(bitsPerChannel = Number(document.getElementById("lsbBits").value)) {
+      const totalBits = canvas.width * canvas.height * 3 * bitsPerChannel;
+      return Math.max(0, Math.floor(totalBits / 8) - 64);
+    }
+
+    function updateCapacity() {
+      const bitsPerChannel = Number(document.getElementById("lsbBits").value);
+      const capBytes = getCapacityBytes(bitsPerChannel);
+      const capMB = (capBytes / (1024 * 1024)).toFixed(2);
+      document.getElementById("capacityInfo").textContent =
+        `Image: ${canvas.width} × ${canvas.height} px | Max payload capacity at ${bitsPerChannel}-bit LSB: ${capBytes.toLocaleString()} bytes (~${capMB} MB)`;
+    }
+
+    // AES-GCM helpers: [16-byte salt][12-byte IV][ciphertext + tag]
+    async function deriveAesKey(password, salt) {
+      const enc = new TextEncoder();
+      const baseKey = await crypto.subtle.importKey(
+        "raw",
+        enc.encode(password),
+        "PBKDF2",
+        false,
+        ["deriveKey"]
+      );
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations: 150000, hash: "SHA-256" },
+        baseKey,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
+      );
+    }
+
+    async function encryptBytes(plainBytes, password) {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const key = await deriveAesKey(password, salt);
+      const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plainBytes);
+      const cipherBytes = new Uint8Array(cipherBuf);
+
+      const out = new Uint8Array(16 + 12 + cipherBytes.length);
+      out.set(salt, 0);
+      out.set(iv, 16);
+      out.set(cipherBytes, 28);
+      return out;
+    }
+
+    async function decryptBytes(encryptedBytes, password) {
+      if (encryptedBytes.length < 29) {
+        throw new Error("Encrypted payload is truncated.");
+      }
+      const salt = encryptedBytes.slice(0, 16);
+      const iv = encryptedBytes.slice(16, 28);
+      const cipherBytes = encryptedBytes.slice(28);
+      const key = await deriveAesKey(password, salt);
+      const plainBuf = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, cipherBytes);
+      return new Uint8Array(plainBuf);
+    }
+
+    function buildPacket(flags, lsbDepth, fileName, payloadBytes) {
+      const enc = new TextEncoder();
+      const nameBytes = (flags & FLAG_FILE) ? enc.encode(fileName.slice(0, 120)) : new Uint8Array(0);
+      const headerLen = 12 + nameBytes.length;
+      const packet = new Uint8Array(headerLen + payloadBytes.length);
+
+      packet.set(MAGIC, 0);
+      packet[5] = flags;
+      packet[6] = lsbDepth;
+      packet[7] = nameBytes.length;
+      new DataView(packet.buffer).setUint32(8, payloadBytes.length, false);
+
+      packet.set(nameBytes, 12);
+      packet.set(payloadBytes, headerLen);
+      return packet;
+    }
+
+    function setBusy(busy) {
+      document.getElementById("encodeBtn").disabled = busy;
+      document.getElementById("decodeBtn").disabled = busy;
+    }
+
+    async function encodePayload() {
+      const statusEl = document.getElementById("encodeStatus");
+      const type = document.getElementById("payloadType").value;
+      const lsbDepth = Number(document.getElementById("lsbBits").value);
+      const password = document.getElementById("encodePassword").value;
+
+      let rawBytes;
+      let fileName = "";
+      let flags = 0;
+
+      if (type === "text") {
+        const text = document.getElementById("secretText").value;
+        if (!text) {
+          statusEl.textContent = "Please paste or type text first.";
+          return;
+        }
+        rawBytes = new TextEncoder().encode(text);
+        if (rawBytes.length > MAX_PAYLOAD_BYTES) {
+          statusEl.textContent = "Text exceeds the 50 MB limit.";
+          return;
+        }
+      } else {
+        const file = document.getElementById("secretFile").files[0];
+        if (!file) {
+          statusEl.textContent = "Please choose a file first.";
+          return;
+        }
+        const lower = file.name.toLowerCase();
+        if (!ALLOWED_EXTS.some((ext) => lower.endsWith(ext))) {
+          statusEl.textContent = "Only PDF, DOCX, CSV, XML, XLS, and XLSX files are supported.";
+          return;
+        }
+        if (file.size > MAX_PAYLOAD_BYTES) {
+          statusEl.textContent = "File exceeds the 50 MB maximum limit.";
+          return;
+        }
+        flags |= FLAG_FILE;
+        fileName = file.name;
+        rawBytes = new Uint8Array(await file.arrayBuffer());
+      }
+
+      let finalPayload = rawBytes;
+      if (password) {
+        statusEl.textContent = "Encrypting payload with AES-GCM...";
+        finalPayload = await encryptBytes(rawBytes, password);
+        flags |= FLAG_ENCRYPTED;
+      }
+
+      const packet = buildPacket(flags, lsbDepth, fileName, finalPayload);
+      const capBytes = getCapacityBytes(lsbDepth);
+      if (packet.length > capBytes) {
+        const neededPx = Math.ceil(((packet.length + 64) * 8) / (3 * lsbDepth));
+        const side = Math.ceil(Math.sqrt(neededPx));
+        statusEl.textContent =
+          `Image too small (${packet.length.toLocaleString()} bytes needed vs. ${capBytes.toLocaleString()} available). Choose an image with at least ~${neededPx.toLocaleString()} pixels (e.g., ${side}×${side}) or raise LSB bit depth.`;
+        return;
+      }
+
+      setBusy(true);
+      statusEl.textContent = "Encoding in background worker: 0%";
+
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const rgbaCopy = new Uint8ClampedArray(imgData.data);
+      const packetCopy = new Uint8Array(packet);
+
+      stegoWorker.onmessage = (ev) => {
+        const msg = ev.data;
+        if (msg.type === "progress") {
+          statusEl.textContent = `Encoding in background worker: ${msg.pct}%`;
+          return;
+        }
+        if (msg.type === "encodeDone") {
+          const updated = new ImageData(new Uint8ClampedArray(msg.rgbaBuffer), canvas.width, canvas.height);
+          ctx.putImageData(updated, 0, 0);
+
+          canvas.toBlob((blob) => {
+            setBusy(false);
+            if (!blob) {
+              statusEl.textContent = "Failed to export PNG.";
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "stego-vault.png";
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            statusEl.textContent = `Done! Embedded ${packet.length.toLocaleString()} bytes (${lsbDepth}-bit LSB${password ? ", AES-GCM encrypted" : ""}) and downloaded stego-vault.png.`;
+          }, "image/png");
+        }
+      };
+
+      stegoWorker.postMessage(
+        {
+          action: "encode",
+          rgbaBuffer: rgbaCopy.buffer,
+          packetBuffer: packetCopy.buffer,
+          lsbDepth
+        },
+        [rgbaCopy.buffer, packetCopy.buffer]
+      );
+    }
+
+    function decodePayload() {
+      const statusEl = document.getElementById("decodeStatus");
+      const textBox = document.getElementById("decodedTextBox");
+      const fileBox = document.getElementById("decodedFileBox");
+      const password = document.getElementById("decodePassword").value;
+
+      textBox.style.display = "none";
+      fileBox.style.display = "none";
+      fileBox.innerHTML = "";
+      setBusy(true);
+      statusEl.textContent = "Reading pixels in background worker...";
+
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const rgbaCopy = new Uint8ClampedArray(imgData.data);
+
+      stegoWorker.onmessage = async (ev) => {
+        const msg = ev.data;
+        if (msg.type === "decodeError") {
+          setBusy(false);
+          statusEl.textContent = msg.message;
+          return;
+        }
+        if (msg.type === "decodeDone") {
+          try {
+            const fullPacket = new Uint8Array(msg.packetBuffer);
+            const isFile = Boolean(msg.flags & FLAG_FILE);
+            const isEncrypted = Boolean(msg.flags & FLAG_ENCRYPTED);
+            const nameBytes = fullPacket.slice(12, 12 + msg.nameLen);
+            let payloadBytes = fullPacket.slice(12 + msg.nameLen, 12 + msg.nameLen + msg.payloadLen);
+
+            if (isEncrypted) {
+              if (!password) {
+                setBusy(false);
+                statusEl.textContent = "This payload is AES-GCM encrypted. Enter the password above and try again.";
+                return;
+              }
+              statusEl.textContent = "Decrypting payload...";
+              payloadBytes = await decryptBytes(payloadBytes, password);
+            }
+
+            if (payloadBytes.length > MAX_PAYLOAD_BYTES) {
+              throw new Error("Decoded payload exceeds 50 MB limit.");
+            }
+
+            setBusy(false);
+            if (!isFile) {
+              const decodedText = new TextDecoder().decode(payloadBytes);
+              statusEl.textContent = `Extracted text (${payloadBytes.length.toLocaleString()} bytes${isEncrypted ? ", decrypted" : ""}).`;
+              textBox.style.display = "block";
+              textBox.textContent = decodedText;
+            } else {
+              const fileName = new TextDecoder().decode(nameBytes) || "extracted-file.bin";
+              const blob = new Blob([payloadBytes], { type: "application/octet-stream" });
+              const url = URL.createObjectURL(blob);
+
+              statusEl.textContent = `Extracted file: ${fileName} (${(payloadBytes.length / (1024 * 1024)).toFixed(2)} MB${isEncrypted ? ", decrypted" : ""}).`;
+              fileBox.style.display = "block";
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = fileName;
+              link.textContent = `Download ${fileName}`;
+              fileBox.appendChild(link);
+            }
+          } catch (err) {
+            setBusy(false);
+            statusEl.textContent = isEncrypted
+              ? "Decryption failed — wrong password or tampered image data."
+              : `Decode error: ${err.message}`;
+          }
+        }
+      };
+
+      stegoWorker.postMessage(
+        {
+          action: "decode",
+          rgbaBuffer: rgbaCopy.buffer,
+          width: canvas.width,
+          height: canvas.height,
+          magic: MAGIC,
+          maxPayloadBytes: MAX_PAYLOAD_BYTES
+        },
+        [rgbaCopy.buffer]
+      );
+    }
+  </script>
+</body>
+</html>
